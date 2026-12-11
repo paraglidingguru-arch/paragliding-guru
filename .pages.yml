@@ -283,11 +283,12 @@ content:
             label: Application Form
             type: select
             default: Beginner
-            description: "Which form opens when someone clicks Apply Now. Beginner: personal details, fitness and motivation questions. Pilot: flying experience questions (hours, wing, IPPI level, previous courses) with optional flight log uploads. Use Pilot for courses that need prior flying experience, such as XC and SIV."
+            description: "Which form opens when someone clicks Apply Now. Beginner: personal details, fitness and motivation questions. Pilot: flying experience questions (hours, wing, IPPI level, previous courses) with optional flight log uploads, used for XC. SIV: the pilot questions plus harness, reserve and repack date, previous SIV, fitness and injury questions, used for SIV. Every form asks for parent / guardian consent when the applicant is under 18."
             options:
               values:
                 - Beginner
                 - Pilot
+                - SIV
           - name: schedule
             label: Schedule
             type: object

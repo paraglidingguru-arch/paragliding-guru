@@ -10,13 +10,26 @@ import {
 import { matchesFlightLogType, safeAttachmentName } from "@/lib/flightLogs.server";
 import { type MailAttachment, sendMail } from "@/lib/mailer";
 import {
+	emptyGuardianFields,
+	type GuardianField,
+	type GuardianFields,
+	guardianLabels,
+	guardianMaxLength,
+	isMinor,
+	validateGuardianFields,
+} from "@/lib/guardian";
+import {
 	type ApplicationFormType,
-	emptyPilotFields,
-	type PilotFields,
-	pilotFieldLabels,
-	pilotFieldMaxLength,
+	type ExperienceField,
+	type ExperienceFields,
+	emptyExperienceFields,
+	experienceFieldMaxLength,
+	experienceLabel,
+	experienceSections,
+	isExperienceForm,
+	isFollowUpHidden,
 	toApplicationFormType,
-	validatePilotFields,
+	validateExperienceFields,
 } from "@/lib/pilotApplication";
 
 export const runtime = "nodejs";
@@ -43,7 +56,7 @@ type ApplicationPayload = {
 	coordinationActivities?: string;
 	fearHandling?: string;
 	motivation?: string;
-} & Partial<Record<keyof PilotFields, unknown>>;
+} & Partial<Record<ExperienceField | GuardianField, unknown>>;
 
 type RequestBody = {
 	course?: CoursePayload;
@@ -179,7 +192,7 @@ export async function POST(request: Request) {
 	}
 
 	const formType = resolveFormType(course.title, body.formType);
-	const isPilot = formType === "Pilot";
+	const isExperience = isExperienceForm(formType);
 
 	const app = {
 		fullName: sanitize(body.application?.fullName, 200),
@@ -197,9 +210,14 @@ export async function POST(request: Request) {
 		motivation: sanitize(body.application?.motivation),
 	};
 
-	const pilot: PilotFields = { ...emptyPilotFields };
-	for (const key of Object.keys(pilotFieldLabels) as (keyof PilotFields)[]) {
-		pilot[key] = sanitize(body.application?.[key], pilotFieldMaxLength[key]);
+	const experience: ExperienceFields = { ...emptyExperienceFields };
+	for (const key of Object.keys(emptyExperienceFields) as ExperienceField[]) {
+		experience[key] = sanitize(body.application?.[key], experienceFieldMaxLength[key]);
+	}
+
+	const guardian: GuardianFields = { ...emptyGuardianFields };
+	for (const key of Object.keys(emptyGuardianFields) as GuardianField[]) {
+		guardian[key] = sanitize(body.application?.[key], guardianMaxLength[key]);
 	}
 
 	// Fields asked on every form.
@@ -217,14 +235,23 @@ export async function POST(request: Request) {
 		return fail("Please fill in all required fields correctly.");
 	}
 
-	if (isPilot) {
-		const pilotErrors = Object.entries(validatePilotFields(pilot)) as [
-			keyof PilotFields,
-			string,
-		][];
-		if (pilotErrors.length > 0) {
-			const [key, message] = pilotErrors[0];
-			return fail(`${pilotFieldLabels[key]}: ${message}`);
+	// Parent / guardian details — required on every form when the applicant is under 18.
+	const minor = isMinor(app.dob);
+	const guardianErrors = Object.entries(
+		validateGuardianFields({ ...guardian, dob: app.dob }),
+	) as [GuardianField, string][];
+	if (guardianErrors.length > 0) {
+		const [key, message] = guardianErrors[0];
+		return fail(`${guardianLabels[key]}: ${message}`);
+	}
+
+	if (isExperience) {
+		const experienceErrors = Object.entries(
+			validateExperienceFields(experience, formType),
+		) as [ExperienceField, string][];
+		if (experienceErrors.length > 0) {
+			const [key, message] = experienceErrors[0];
+			return fail(`${experienceLabel(key, formType)}: ${message}`);
 		}
 	} else {
 		const fitnessLevels = ["Low", "Moderate", "Good", "Excellent"] as const;
@@ -297,7 +324,7 @@ export async function POST(request: Request) {
 	// Optional flight logs — pilot form only.
 	const attachments: MailAttachment[] = [];
 	if (files.length > 0) {
-		if (!isPilot) {
+		if (!isExperience) {
 			return fail("This course's application form doesn't accept file uploads.");
 		}
 		const fileError = validateFlightLogs(files);
@@ -323,106 +350,120 @@ export async function POST(request: Request) {
 			? `${attachments.length} attached: ${attachments.map((a) => a.filename).join(", ")}`
 			: "None attached";
 
+	const formLabel =
+		formType === "SIV" ? " (SIV form)" : formType === "Pilot" ? " (pilot form)" : "";
 	const subject = `Course Application — ${course.title} — ${app.fullName}`;
 
-	const courseLines = [
-		`Course: ${course.title}`,
-		`Duration: ${course.duration || "—"}`,
-		`Venue: ${course.venue || "—"}`,
-		`Cost: ${course.cost || "—"}`,
+	const guardianRows: [string, string][] = minor
+		? [
+				["Under 18", `Yes (age ${age})`],
+				[guardianLabels.guardianName, guardian.guardianName],
+				[guardianLabels.guardianPhone, guardian.guardianPhone],
+				[guardianLabels.guardianEmail, guardian.guardianEmail],
+				[guardianLabels.guardianConsent, "Yes — confirmed on the form"],
+			]
+		: [];
+
+	const courseRows: [string, string][] = [
+		["Course", course.title],
+		["Duration", course.duration],
+		["Venue", course.venue],
+		["Cost", course.cost],
 	];
-	const applicantLines = [
-		"— Applicant Details —",
-		`Full Name: ${app.fullName}`,
-		`Date of Birth: ${app.dob}`,
-		`Email: ${app.email}`,
-		`Phone: ${app.phone}`,
-		`Nationality: ${app.nationality}`,
-		`Weight (kg): ${app.weight}`,
-		`Batch Applying For: ${app.batch}`,
+	const applicantRows: [string, string][] = [
+		["Full Name", app.fullName],
+		["Date of Birth", app.dob],
+		...guardianRows,
+		["Email", app.email],
+		["Phone", app.phone],
+		["Nationality", app.nationality],
+		["Weight (kg)", app.weight],
+		["Batch Applying For", app.batch],
+		...(isExperience
+			? []
+			: ([
+					["Education", app.education],
+					["Fitness Level", app.fitnessLevel],
+				] as [string, string][])),
 	];
 
-	const textLines = isPilot
-		? [
-				...courseLines,
-				"",
-				...applicantLines,
-				"",
-				"— Flying Experience —",
-				...(Object.keys(pilotFieldLabels) as (keyof PilotFields)[]).flatMap(
-					(key) =>
-						pilot[key].includes("\n")
-							? [`${pilotFieldLabels[key]}:`, pilot[key], ""]
-							: [`${pilotFieldLabels[key]}: ${pilot[key]}`],
-				),
-				`Flight logs: ${flightLogSummary}`,
-			]
-		: [
-				...courseLines,
-				"",
-				...applicantLines,
-				`Education: ${app.education}`,
-				`Fitness Level: ${app.fitnessLevel}`,
-				"",
-				"Sports / Adventure Sports History:",
-				app.sportsHistory || "—",
-				"",
-				"Coordination Activities (Dance / Yoga / Pilates / etc.):",
-				app.coordinationActivities || "—",
-				"",
-				"How They Handle Fear:",
-				app.fearHandling,
-				"",
-				"Motivation for Paragliding:",
-				app.motivation,
-			];
+	/** Pilot / SIV answers grouped as on the form; hidden follow-ups are left out. */
+	const experienceGroups: { title: string; rows: [string, string][] }[] =
+		formType === "Beginner"
+			? []
+			: experienceSections[formType].map((section) => ({
+					title: section.title,
+					rows: section.fields
+						.filter((field) => !isFollowUpHidden(field, experience))
+						.map(
+							(field) =>
+								[experienceLabel(field, formType), experience[field]] as [
+									string,
+									string,
+								],
+						),
+				}));
+	if (experienceGroups.length > 0) {
+		experienceGroups[experienceGroups.length - 1].rows.push([
+			"Flight logs",
+			flightLogSummary,
+		]);
+	}
+
+	const textRow = ([label, value]: [string, string]) =>
+		value.includes("\n") ? [`${label}:`, value, ""] : [`${label}: ${value || "—"}`];
+
+	const textLines = [
+		...courseRows.map(textRow).flat(),
+		"",
+		"— Applicant Details —",
+		...applicantRows.map(textRow).flat(),
+		...(isExperience
+			? experienceGroups.flatMap((group) => [
+					"",
+					`— ${group.title} —`,
+					...group.rows.map(textRow).flat(),
+				])
+			: [
+					"",
+					"Sports / Adventure Sports History:",
+					app.sportsHistory || "—",
+					"",
+					"Coordination Activities (Dance / Yoga / Pilates / etc.):",
+					app.coordinationActivities || "—",
+					"",
+					"How They Handle Fear:",
+					app.fearHandling,
+					"",
+					"Motivation for Paragliding:",
+					app.motivation,
+				]),
+	];
 	const text = textLines.join("\n");
 
-	const responsesSection = isPilot
-		? `
-			<h3 style="color: #1A1D21; margin-top: 24px; margin-bottom: 8px;">Flying Experience</h3>
+	const table = (title: string, rows: [string, string][]) => `
+			<h3 style="color: #1A1D21; margin-top: 24px; margin-bottom: 8px;">${escapeHtml(title)}</h3>
 			<table style="border-collapse: collapse; width: 100%;">
-				${(Object.keys(pilotFieldLabels) as (keyof PilotFields)[])
-					.map((key) => row(pilotFieldLabels[key], pilot[key]))
-					.join("")}
-				${row("Flight logs", flightLogSummary)}
-			</table>
-		`
-		: `
-			<h3 style="color: #1A1D21; margin-top: 24px; margin-bottom: 8px;">Responses</h3>
-			<table style="border-collapse: collapse; width: 100%;">
-				${row("Sports / Adventure Sports History", app.sportsHistory)}
-				${row("Coordination Activities", app.coordinationActivities)}
-				${row("How They Handle Fear", app.fearHandling)}
-				${row("Motivation for Paragliding", app.motivation)}
+				${rows.map(([label, value]) => row(label, value)).join("")}
 			</table>
 		`;
+
+	const responsesSection = isExperience
+		? experienceGroups.map((group) => table(group.title, group.rows)).join("")
+		: table("Responses", [
+				["Sports / Adventure Sports History", app.sportsHistory],
+				["Coordination Activities", app.coordinationActivities],
+				["How They Handle Fear", app.fearHandling],
+				["Motivation for Paragliding", app.motivation],
+			]);
 
 	const html = `
 		<div style="font-family: Arial, sans-serif; max-width: 640px;">
 			<h2 style="color: #0D5C8F; margin-bottom: 8px;">New course application</h2>
-			<p style="color: #5A6370; margin-top: 0;">Submitted via the PG Gurukul website course application form${isPilot ? " (pilot form)" : ""}.</p>
-
-			<h3 style="color: #1A1D21; margin-top: 24px; margin-bottom: 8px;">Course</h3>
-			<table style="border-collapse: collapse; width: 100%;">
-				${row("Course", course.title)}
-				${row("Duration", course.duration)}
-				${row("Venue", course.venue)}
-				${row("Cost", course.cost)}
-			</table>
-
-			<h3 style="color: #1A1D21; margin-top: 24px; margin-bottom: 8px;">Applicant</h3>
-			<table style="border-collapse: collapse; width: 100%;">
-				${row("Full Name", app.fullName)}
-				${row("Date of Birth", app.dob)}
-				${row("Email", app.email)}
-				${row("Phone", app.phone)}
-				${row("Nationality", app.nationality)}
-				${row("Weight (kg)", app.weight)}
-				${row("Batch Applying For", app.batch)}
-				${isPilot ? "" : row("Education", app.education)}
-				${isPilot ? "" : row("Fitness Level", app.fitnessLevel)}
-			</table>
+			<p style="color: #5A6370; margin-top: 0;">Submitted via the PG Gurukul website course application form${formLabel}.</p>
+			${minor ? `<p style="background: #FFF7E6; border: 1px solid #F5C26B; padding: 8px 12px; border-radius: 6px;"><strong>Applicant is under 18</strong> — parent / guardian details are below.</p>` : ""}
+			${table("Course", courseRows)}
+			${table("Applicant", applicantRows)}
 			${responsesSection}
 		</div>
 	`;

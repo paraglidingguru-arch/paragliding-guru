@@ -11,16 +11,21 @@ import {
 	Alert,
 	Box,
 	Button,
+	Checkbox,
 	Chip,
 	CircularProgress,
 	Dialog,
 	DialogContent,
 	FormControl,
+	FormControlLabel,
 	FormHelperText,
+	FormLabel,
 	Grid,
 	IconButton,
 	InputLabel,
 	MenuItem,
+	Radio,
+	RadioGroup,
 	Select,
 	type SelectChangeEvent,
 	Stack,
@@ -36,6 +41,7 @@ import {
 	type SubmitHandler,
 	type UseFormClearErrors,
 	useForm,
+	useWatch,
 } from "react-hook-form";
 import coursesContent from "@/content/courses.json";
 import {
@@ -46,14 +52,28 @@ import {
 	validateFlightLogs,
 } from "@/lib/flightLogs";
 import {
+	emptyGuardianFields,
+	GUARDIAN_CONSENT_TEXT,
+	type GuardianFields,
+	guardianLabels,
+	isMinor,
+	pickGuardianAnswers,
+	validateGuardianFields,
+} from "@/lib/guardian";
+import {
 	type ApplicationFormType,
-	emptyPilotFields,
+	type ExperienceField,
+	type ExperienceFields,
+	emptyExperienceFields,
+	experienceLabel,
+	FITNESS_LEVELS,
 	ippiLevels,
-	type PilotFields,
-	pilotFieldLabels,
+	isExperienceForm,
+	pickExperienceAnswers,
 	toApplicationFormType,
-	validatePilotFields,
+	validateExperienceFields,
 	wingCertifications,
+	YES_NO,
 } from "@/lib/pilotApplication";
 import { assets } from "./assets";
 
@@ -74,7 +94,7 @@ type Course = {
 	featured?: boolean;
 	image?: string;
 	schedule?: CourseSchedule;
-	/** "Pilot" shows the flying-experience form (set per course in Pages CMS). */
+	/** "Beginner", "Pilot" (XC) or "SIV" — which application form opens (set per course in Pages CMS). */
 	applicationForm?: string;
 };
 
@@ -89,7 +109,7 @@ const levelColors = {
 	Advanced: { bg: "#fee6e4", color: "#b3261e" },
 };
 
-const fitnessLevels = ["Low", "Moderate", "Good", "Excellent"];
+const fitnessLevels = FITNESS_LEVELS;
 const fearHandlingOptions = [
 	"I stay calm under pressure",
 	"I manage fear well after some time",
@@ -124,7 +144,10 @@ type BeginnerFields = {
 	motivation: string;
 };
 
-type ApplicationForm = CommonFields & BeginnerFields & PilotFields;
+type ApplicationForm = CommonFields &
+	BeginnerFields &
+	ExperienceFields &
+	GuardianFields;
 
 const commonFieldNames: (keyof CommonFields)[] = [
 	"fullName",
@@ -143,9 +166,10 @@ const beginnerFieldNames: (keyof BeginnerFields)[] = [
 	"fearHandling",
 	"motivation",
 ];
-const pilotFieldNames = Object.keys(pilotFieldLabels) as (keyof PilotFields)[];
 
 const emptyForm: ApplicationForm = {
+	...emptyExperienceFields,
+	...emptyGuardianFields,
 	fullName: "",
 	dob: "",
 	email: "",
@@ -159,7 +183,6 @@ const emptyForm: ApplicationForm = {
 	coordinationActivities: "",
 	fearHandling: "",
 	motivation: "",
-	...emptyPilotFields,
 };
 
 /** Only the fields that belong to this form type are sent to the server. */
@@ -167,11 +190,13 @@ function pickApplicationFields(
 	form: ApplicationForm,
 	formType: ApplicationFormType,
 ): Partial<ApplicationForm> {
-	const names = [
-		...commonFieldNames,
-		...(formType === "Pilot" ? pilotFieldNames : beginnerFieldNames),
-	];
-	return Object.fromEntries(names.map((name) => [name, form[name]]));
+	const common = Object.fromEntries(
+		commonFieldNames.map((name) => [name, form[name]]),
+	);
+	const specific = isExperienceForm(formType)
+		? pickExperienceAnswers(form, formType)
+		: Object.fromEntries(beginnerFieldNames.map((name) => [name, form[name]]));
+	return { ...common, ...pickGuardianAnswers(form), ...specific };
 }
 
 type FormErrors = Partial<Record<keyof ApplicationForm, string>>;
@@ -266,8 +291,10 @@ function validateApplicationForm(
 		errors.batch = "Please select which batch you are applying for.";
 	}
 
-	if (formType === "Pilot") {
-		return { ...errors, ...validatePilotFields(form) };
+	Object.assign(errors, validateGuardianFields(form));
+
+	if (isExperienceForm(formType)) {
+		return { ...errors, ...validateExperienceFields(form, formType) };
 	}
 
 	const education = form.education.trim();
@@ -844,8 +871,12 @@ type FieldControlProps = {
 	clearErrors: UseFormClearErrors<ApplicationForm>;
 };
 
+/** Any text-valued field of the application form. */
+type TextFieldName = Exclude<keyof ApplicationForm, never>;
+
 function ApplicationTextField({
 	name,
+	label,
 	control,
 	clearErrors,
 	helperText,
@@ -853,13 +884,18 @@ function ApplicationTextField({
 	multiline = false,
 	rows,
 	numeric = false,
+	date = false,
+	type,
 }: FieldControlProps & {
-	name: keyof PilotFields;
+	name: TextFieldName;
+	label: string;
 	helperText?: string;
 	placeholder?: string;
 	multiline?: boolean;
 	rows?: number;
 	numeric?: boolean;
+	date?: boolean;
+	type?: "email" | "tel";
 }) {
 	return (
 		<Controller
@@ -867,18 +903,19 @@ function ApplicationTextField({
 			control={control}
 			render={({ field, fieldState }) => (
 				<TextField
-					label={pilotFieldLabels[name]}
+					label={label}
 					placeholder={placeholder}
 					fullWidth
 					required
 					multiline={multiline}
 					rows={rows}
-					type={numeric ? "number" : "text"}
-					slotProps={
-						numeric
+					type={numeric ? "number" : date ? "date" : (type ?? "text")}
+					slotProps={{
+						...(numeric
 							? { htmlInput: { min: 0, step: "any", inputMode: "decimal" } }
-							: undefined
-					}
+							: {}),
+						...(date ? { inputLabel: { shrink: true } } : {}),
+					}}
 					value={field.value}
 					onChange={(e) => {
 						field.onChange(e);
@@ -897,12 +934,14 @@ function ApplicationTextField({
 
 function ApplicationSelectField({
 	name,
+	label,
 	control,
 	clearErrors,
 	options,
 	placeholder,
 }: FieldControlProps & {
-	name: keyof PilotFields;
+	name: TextFieldName;
+	label: string;
 	options: string[];
 	placeholder: string;
 }) {
@@ -919,12 +958,12 @@ function ApplicationSelectField({
 					variant="outlined"
 				>
 					<InputLabel id={labelId} shrink>
-						{pilotFieldLabels[name]}
+						{label}
 					</InputLabel>
 					<Select
 						labelId={labelId}
 						id={`apply-course-${name}`}
-						label={pilotFieldLabels[name]}
+						label={label}
 						value={field.value}
 						onChange={(e: SelectChangeEvent<string>) => {
 							field.onChange(e.target.value);
@@ -957,6 +996,155 @@ function ApplicationSelectField({
 				</FormControl>
 			)}
 		/>
+	);
+}
+
+/** Yes / No question shown as two radio buttons. */
+function ApplicationYesNoField({
+	name,
+	label,
+	control,
+	clearErrors,
+}: FieldControlProps & { name: TextFieldName; label: string }) {
+	return (
+		<Controller
+			name={name}
+			control={control}
+			render={({ field, fieldState }) => (
+				<FormControl
+					required
+					error={Boolean(fieldState.error)}
+					component="fieldset"
+				>
+					<FormLabel
+						component="legend"
+						sx={{ color: "#1A1D21", fontSize: 15, mb: 0.5, lineHeight: 1.5 }}
+					>
+						{label}
+					</FormLabel>
+					<RadioGroup
+						row
+						name={field.name}
+						value={field.value}
+						onChange={(e) => {
+							field.onChange(e.target.value);
+							clearErrors(name);
+						}}
+						onBlur={field.onBlur}
+					>
+						{YES_NO.map((option, index) => (
+							<FormControlLabel
+								key={option}
+								value={option}
+								label={option}
+								control={<Radio inputRef={index === 0 ? field.ref : undefined} />}
+							/>
+						))}
+					</RadioGroup>
+					{fieldState.error && (
+						<FormHelperText sx={{ mx: 0 }}>{fieldState.error.message}</FormHelperText>
+					)}
+				</FormControl>
+			)}
+		/>
+	);
+}
+
+function SectionHeading({ children }: { children: React.ReactNode }) {
+	return (
+		<Grid size={{ xs: 12 }}>
+			<Typography
+				sx={{
+					mt: 1,
+					pt: 2,
+					borderTop: "1px solid #E2E8F0",
+					fontSize: 13,
+					fontWeight: 700,
+					letterSpacing: "0.08em",
+					textTransform: "uppercase",
+					color: "#0D5C8F",
+				}}
+			>
+				{children}
+			</Typography>
+		</Grid>
+	);
+}
+
+/** Shown on every form when the date of birth makes the applicant under 18. */
+function GuardianSection(props: FieldControlProps) {
+	return (
+		<Grid size={{ xs: 12 }}>
+			<Box
+				sx={{
+					p: { xs: 2, md: 2.5 },
+					borderRadius: 2,
+					bgcolor: "#F8FAFC",
+					border: "1px solid #E2E8F0",
+				}}
+			>
+				<Alert severity="info" sx={{ mb: 2 }}>
+					The applicant is under 18, so we also need a parent or legal
+					guardian&apos;s details and consent.
+				</Alert>
+				<Grid container spacing={2}>
+					<Grid size={{ xs: 12 }}>
+						<ApplicationTextField
+							{...props}
+							name="guardianName"
+							label={guardianLabels.guardianName}
+						/>
+					</Grid>
+					<Grid size={{ xs: 12, sm: 6 }}>
+						<ApplicationTextField
+							{...props}
+							name="guardianPhone"
+							label={guardianLabels.guardianPhone}
+							type="tel"
+							placeholder="+91 98765 43210"
+						/>
+					</Grid>
+					<Grid size={{ xs: 12, sm: 6 }}>
+						<ApplicationTextField
+							{...props}
+							name="guardianEmail"
+							label={guardianLabels.guardianEmail}
+							type="email"
+							placeholder="parent@example.com"
+						/>
+					</Grid>
+					<Grid size={{ xs: 12 }}>
+						<Controller
+							name="guardianConsent"
+							control={props.control}
+							render={({ field, fieldState }) => (
+								<FormControl required error={Boolean(fieldState.error)}>
+									<FormControlLabel
+										label={GUARDIAN_CONSENT_TEXT}
+										control={
+											<Checkbox
+												checked={field.value === "Yes"}
+												onChange={(e) => {
+													field.onChange(e.target.checked ? "Yes" : "");
+													props.clearErrors("guardianConsent");
+												}}
+												onBlur={field.onBlur}
+												name={field.name}
+												inputRef={field.ref}
+											/>
+										}
+									/>
+									<FormHelperText sx={{ mx: 0 }}>
+										{fieldState.error?.message ??
+											"We'll follow up with them by email to confirm."}
+									</FormHelperText>
+								</FormControl>
+							)}
+						/>
+					</Grid>
+				</Grid>
+			</Box>
+		</Grid>
 	);
 }
 
@@ -1047,42 +1235,31 @@ function FlightLogUpload({
 	);
 }
 
-/** Flying-experience questions for courses that use the "Pilot" form (XC, SIV). */
+type ExperienceFormProps = FieldControlProps & {
+	flightLogs: File[];
+	onFlightLogsChange: (files: File[]) => void;
+	submitting: boolean;
+};
+
+/** Flying-experience questions for courses that use the "Pilot" form (XC). */
 function PilotApplicationFields({
 	flightLogs,
 	onFlightLogsChange,
 	submitting,
 	...props
-}: FieldControlProps & {
-	flightLogs: File[];
-	onFlightLogsChange: (files: File[]) => void;
-	submitting: boolean;
-}) {
+}: ExperienceFormProps) {
+	const label = (name: ExperienceField) => experienceLabel(name, "Pilot");
 	return (
 		<>
-			<Grid size={{ xs: 12 }}>
-				<Typography
-					sx={{
-						mt: 1,
-						pt: 2,
-						borderTop: "1px solid #E2E8F0",
-						fontSize: 13,
-						fontWeight: 700,
-						letterSpacing: "0.08em",
-						textTransform: "uppercase",
-						color: "#0D5C8F",
-					}}
-				>
-					Flying experience
-				</Typography>
-			</Grid>
+			<SectionHeading>Flying experience</SectionHeading>
 			<Grid size={{ xs: 12, sm: 4 }}>
-				<ApplicationTextField {...props} name="totalHours" numeric />
+				<ApplicationTextField {...props} name="totalHours" label={label("totalHours")} numeric />
 			</Grid>
 			<Grid size={{ xs: 12, sm: 4 }}>
 				<ApplicationTextField
 					{...props}
 					name="thermalHours"
+					label={label("thermalHours")}
 					numeric
 					helperText="Enter 0 if none."
 				/>
@@ -1091,6 +1268,7 @@ function PilotApplicationFields({
 				<ApplicationTextField
 					{...props}
 					name="dynamicHours"
+					label={label("dynamicHours")}
 					numeric
 					helperText="Enter 0 if none."
 				/>
@@ -1099,6 +1277,7 @@ function PilotApplicationFields({
 				<ApplicationTextField
 					{...props}
 					name="sitesFlown"
+					label={label("sitesFlown")}
 					multiline
 					rows={2}
 					placeholder="e.g. Bir Billing, Kamshet, Sangla"
@@ -1108,6 +1287,7 @@ function PilotApplicationFields({
 				<ApplicationTextField
 					{...props}
 					name="wingModel"
+					label={label("wingModel")}
 					placeholder="e.g. Ozone Rush 6"
 				/>
 			</Grid>
@@ -1115,6 +1295,7 @@ function PilotApplicationFields({
 				<ApplicationSelectField
 					{...props}
 					name="wingCertification"
+					label={label("wingCertification")}
 					options={wingCertifications}
 					placeholder="Select certification"
 				/>
@@ -1123,6 +1304,7 @@ function PilotApplicationFields({
 				<ApplicationTextField
 					{...props}
 					name="equipment"
+					label={label("equipment")}
 					placeholder="e.g. Advance Lightness 3 harness, front-mounted reserve, XC vario"
 				/>
 			</Grid>
@@ -1130,6 +1312,7 @@ function PilotApplicationFields({
 				<ApplicationSelectField
 					{...props}
 					name="ippiLevel"
+					label={label("ippiLevel")}
 					options={ippiLevels}
 					placeholder="Select IPPI level"
 				/>
@@ -1138,6 +1321,7 @@ function PilotApplicationFields({
 				<ApplicationTextField
 					{...props}
 					name="license"
+					label={label("license")}
 					placeholder="e.g. ACI national license"
 					helperText='Write "None" if you don’t hold one.'
 				/>
@@ -1146,6 +1330,7 @@ function PilotApplicationFields({
 				<ApplicationTextField
 					{...props}
 					name="previousCourses"
+					label={label("previousCourses")}
 					multiline
 					rows={2}
 					placeholder="e.g. P1+P2, ABC Paragliding School, 2023"
@@ -1163,6 +1348,184 @@ function PilotApplicationFields({
 				<ApplicationTextField
 					{...props}
 					name="goals"
+					label={label("goals")}
+					multiline
+					rows={3}
+					helperText="Please write at least 15 characters."
+				/>
+			</Grid>
+		</>
+	);
+}
+
+/** SIV form: Sunidhi's SIV questions merged with the XC flying-experience questions. */
+function SivApplicationFields({
+	flightLogs,
+	onFlightLogsChange,
+	submitting,
+	sivBefore,
+	hasInjury,
+	...props
+}: ExperienceFormProps & { sivBefore: string; hasInjury: string }) {
+	const label = (name: ExperienceField) => experienceLabel(name, "SIV");
+	return (
+		<>
+			<SectionHeading>Flying experience</SectionHeading>
+			<Grid size={{ xs: 12, sm: 6 }}>
+				<ApplicationTextField
+					{...props}
+					name="license"
+					label={label("license")}
+					placeholder="e.g. ACI license, P3"
+					helperText='Write "None" if you don’t hold one.'
+				/>
+			</Grid>
+			<Grid size={{ xs: 12, sm: 6 }}>
+				<ApplicationSelectField
+					{...props}
+					name="ippiLevel"
+					label={label("ippiLevel")}
+					options={ippiLevels}
+					placeholder="Select IPPI level"
+				/>
+			</Grid>
+			<Grid size={{ xs: 12, sm: 4 }}>
+				<ApplicationTextField {...props} name="totalHours" label={label("totalHours")} numeric />
+			</Grid>
+			<Grid size={{ xs: 12, sm: 4 }}>
+				<ApplicationTextField
+					{...props}
+					name="thermalHours"
+					label={label("thermalHours")}
+					numeric
+					helperText="Enter 0 if none."
+				/>
+			</Grid>
+			<Grid size={{ xs: 12, sm: 4 }}>
+				<ApplicationTextField
+					{...props}
+					name="dynamicHours"
+					label={label("dynamicHours")}
+					numeric
+					helperText="Enter 0 if none."
+				/>
+			</Grid>
+			<Grid size={{ xs: 12 }}>
+				<ApplicationTextField
+					{...props}
+					name="sitesFlown"
+					label={label("sitesFlown")}
+					multiline
+					rows={2}
+					placeholder="e.g. Bir Billing, Kamshet, Sangla"
+				/>
+			</Grid>
+			<Grid size={{ xs: 12 }}>
+				<ApplicationTextField
+					{...props}
+					name="previousCourses"
+					label={label("previousCourses")}
+					multiline
+					rows={2}
+					placeholder="e.g. P1+P2+P3, ABC Paragliding School, 2023"
+					helperText='Course, school and year. Write "None" if not applicable.'
+				/>
+			</Grid>
+			<Grid size={{ xs: 12 }}>
+				<ApplicationYesNoField {...props} name="sivBefore" label={label("sivBefore")} />
+			</Grid>
+			{sivBefore === "Yes" && (
+				<Grid size={{ xs: 12 }}>
+					<ApplicationTextField
+						{...props}
+						name="sivBeforeDetails"
+						label={label("sivBeforeDetails")}
+						placeholder="e.g. March 2024 at Lake Annecy"
+					/>
+				</Grid>
+			)}
+
+			<SectionHeading>Equipment</SectionHeading>
+			<Grid size={{ xs: 12, sm: 6 }}>
+				<ApplicationTextField
+					{...props}
+					name="wingModel"
+					label={label("wingModel")}
+					placeholder="e.g. Ozone Rush 6, size MS"
+				/>
+			</Grid>
+			<Grid size={{ xs: 12, sm: 6 }}>
+				<ApplicationSelectField
+					{...props}
+					name="wingCertification"
+					label={label("wingCertification")}
+					options={wingCertifications}
+					placeholder="Select certification"
+				/>
+			</Grid>
+			<Grid size={{ xs: 12 }}>
+				<ApplicationTextField
+					{...props}
+					name="harness"
+					label={label("harness")}
+					placeholder="e.g. Advance Lightness 3"
+				/>
+			</Grid>
+			<Grid size={{ xs: 12, sm: 6 }}>
+				<ApplicationTextField
+					{...props}
+					name="reserve"
+					label={label("reserve")}
+					placeholder="e.g. Gin Yeti Cross 2"
+				/>
+			</Grid>
+			<Grid size={{ xs: 12, sm: 6 }}>
+				<ApplicationTextField
+					{...props}
+					name="reserveRepackDate"
+					label={label("reserveRepackDate")}
+					date
+				/>
+			</Grid>
+
+			<SectionHeading>Health &amp; safety</SectionHeading>
+			<Grid size={{ xs: 12, sm: 6 }}>
+				<ApplicationSelectField
+					{...props}
+					name="fitnessLevel"
+					label={label("fitnessLevel")}
+					options={FITNESS_LEVELS}
+					placeholder="Select fitness level"
+				/>
+			</Grid>
+			<Grid size={{ xs: 12 }}>
+				<ApplicationYesNoField {...props} name="hasInjury" label={label("hasInjury")} />
+			</Grid>
+			{hasInjury === "Yes" && (
+				<Grid size={{ xs: 12 }}>
+					<ApplicationTextField
+						{...props}
+						name="injuryDetails"
+						label={label("injuryDetails")}
+						multiline
+						rows={3}
+					/>
+				</Grid>
+			)}
+
+			<SectionHeading>Flight logs &amp; goals</SectionHeading>
+			<Grid size={{ xs: 12 }}>
+				<FlightLogUpload
+					files={flightLogs}
+					onChange={onFlightLogsChange}
+					disabled={submitting}
+				/>
+			</Grid>
+			<Grid size={{ xs: 12 }}>
+				<ApplicationTextField
+					{...props}
+					name="goals"
+					label={label("goals")}
 					multiline
 					rows={3}
 					helperText="Please write at least 15 characters."
@@ -1193,12 +1556,17 @@ function ApplyCourseDialog({
 	const [submitting, setSubmitting] = useState(false);
 	const [errorMessage, setErrorMessage] = useState<string | null>(null);
 	const [flightLogs, setFlightLogs] = useState<File[]>([]);
+	const [dob, sivBefore, hasInjury] = useWatch({
+		control,
+		name: ["dob", "sivBefore", "hasInjury"],
+	});
 
 	if (!course) return null;
 
 	const batchOptions = course.schedule?.sessions ?? [];
 	const formType = toApplicationFormType(course.applicationForm);
-	const isPilotForm = formType === "Pilot";
+	const isExperience = isExperienceForm(formType);
+	const showGuardian = isMinor(dob);
 
 	const onSubmit: SubmitHandler<ApplicationForm> = async (data) => {
 		if (submitting) return;
@@ -1233,8 +1601,8 @@ function ApplyCourseDialog({
 
 		try {
 			let requestInit: RequestInit;
-			if (isPilotForm) {
-				// Pilot forms can carry flight-log files, so they go as multipart form data.
+			if (isExperience) {
+				// Pilot and SIV forms can carry flight-log files, so they go as multipart form data.
 				const formData = new FormData();
 				formData.append("payload", JSON.stringify(payload));
 				for (const file of flightLogs) {
@@ -1435,6 +1803,9 @@ function ApplyCourseDialog({
 										)}
 									/>
 								</Grid>
+								{showGuardian && (
+									<GuardianSection control={control} clearErrors={clearErrors} />
+								)}
 								<Grid size={{ xs: 12, sm: 6 }}>
 									<Controller
 										name="email"
@@ -1608,13 +1979,23 @@ function ApplyCourseDialog({
 									/>
 								</Grid>
 
-								{isPilotForm ? (
+								{formType === "Pilot" ? (
 									<PilotApplicationFields
 										control={control}
 										clearErrors={clearErrors}
 										flightLogs={flightLogs}
 										onFlightLogsChange={setFlightLogs}
 										submitting={submitting}
+									/>
+								) : formType === "SIV" ? (
+									<SivApplicationFields
+										control={control}
+										clearErrors={clearErrors}
+										flightLogs={flightLogs}
+										onFlightLogsChange={setFlightLogs}
+										submitting={submitting}
+										sivBefore={sivBefore}
+										hasInjury={hasInjury}
 									/>
 								) : (
 									<>
