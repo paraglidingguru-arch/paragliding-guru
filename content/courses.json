@@ -1,7 +1,7 @@
 {
   "badge": "Our Courses",
   "title": "Find Your Perfect Course",
-  "description": "From first flight to cross-country adventures, we have a program tailored for your goals. Upcoming batch in Oct 2026. ",
+  "description": "From first flight to cross-country adventures, we have a program tailored for your goals. New session dates will be announced on 15th January 2027.",
   "items": [
     {
       "title": "P1 + P2",
@@ -17,12 +17,7 @@
       "applicationForm": "Beginner",
       "schedule": {
         "sessions": [
-          "23rd November(2 seats available, 75-80kg )",
-          "21st December Only One slot available(110 kg -155 kg)",
-          "2nd October Batch (FULL)",
-          "(FULL)9th Nov (FULL)",
-          "5th January ",
-          "7th Dec (FULL)"
+          "5th January "
         ]
       }
     },
@@ -40,11 +35,6 @@
       "applicationForm": "Beginner",
       "schedule": {
         "sessions": [
-          "23rd November(2 seats available, 75-80kg)",
-          "21st December(Only One slot Available for L Size 90-95kg)",
-          "2nd Oct (FULL)",
-          "(FULL)9 Nov (FULL)",
-          "7 December (FULL)",
           "5 January( Only 2 slots Available in weight range 55-60 and Large 90-95kg)"
         ]
       }
@@ -62,10 +52,6 @@
       "applicationForm": "Beginner",
       "schedule": {
         "sessions": [
-          "15th November(FULL)",
-          "1st December(Slot available for XL weight category 90-95)",
-          "14th December(FULL)",
-          "28th December( FULL)",
           "10 January"
         ]
       }
@@ -83,11 +69,6 @@
       "applicationForm": "Beginner",
       "schedule": {
         "sessions": [
-          "23rd November(75-80kgs two slots available)",
-          "21st December(Only One slot Available for L Size 95-98kg)",
-          "2nd Oct Batch FULL",
-          "9 Nov (FULL)",
-          "(FULL) 7 December ( FULL)",
           "5 January(Only 2 slots Available in weight range 55-60 and Large 90-95kg)"
         ]
       }
@@ -127,12 +108,7 @@
       "level": "Advanced",
       "tag": "Adventure",
       "featured": true,
-      "applicationForm": "Pilot",
-      "schedule": {
-        "sessions": [
-          "22nd to 8th November"
-        ]
-      }
+      "applicationForm": "Pilot"
     }
   ]
 }
