@@ -293,11 +293,11 @@ content:
             label: Schedule
             type: object
             fields:
-              # - name: note
-              #   label: Schedule Note
-              #   type: string
-              #   description: "Free-text note shown above session dates (e.g. 'Spring/Summer 2026 start dates — Venue: Bir / Billing')"
-              #   required: false
+              - name: note
+                label: Schedule Note
+                type: string
+                description: "Short note shown above this course's batch dates (e.g. 'New session dates will be announced on 15th January 2027.'). Leave empty to hide it."
+                required: false
               - name: sessions
                 label: Batch Start Dates
                 type: string
